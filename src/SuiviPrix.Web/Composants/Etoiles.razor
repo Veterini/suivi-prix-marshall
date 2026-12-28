@@ -1,0 +1,6 @@
+@if (Note is { } n)
+{
+    <span class="etoiles" role="img" aria-label="Note : @n sur 5">@(new string('★', n))<span class="vides">@(new string('★', 5 - n))</span></span>
+}
+
+@code { [Parameter] public int? Note { get; set; } }

@@ -1,0 +1,19 @@
+@inject Session Session
+
+<div id="@_id" class="bouton-google"></div>
+@if (_erreur)
+{
+    <p class="alerte" role="alert">La connexion Google n'a pas pu se charger. Vérifiez votre connexion, puis rechargez la page.</p>
+}
+
+@code {
+    private readonly string _id = "google-" + Guid.NewGuid().ToString("N");
+    private bool _erreur;
+
+    protected override async Task OnAfterRenderAsync(bool premier)
+    {
+        if (!premier) return;
+        try { await Session.AfficherBoutonAsync(_id); }
+        catch (JSException) { _erreur = true; StateHasChanged(); }
+    }
+}

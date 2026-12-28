@@ -1,0 +1,14 @@
+<select id="@Id" value="@(Valeur?.ToString() ?? "")" @onchange="Choisir">
+    <option value="">Sans note</option>
+    @for (var i = 5; i >= 1; i--)
+    {
+        <option value="@i">@i sur 5</option>
+    }
+</select>
+
+@code {
+    [Parameter] public string? Id { get; set; }
+    [Parameter] public int? Valeur { get; set; }
+    [Parameter] public EventCallback<int?> ValeurChanged { get; set; }
+    private Task Choisir(ChangeEventArgs e) => ValeurChanged.InvokeAsync(int.TryParse(e.Value?.ToString(), out var n) ? n : null);
+}

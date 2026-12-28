@@ -1,0 +1,59 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject Session Session
+@inject Api Api
+
+@switch (Session.Etat)
+{
+    case EtatSession.Chargement:
+        <p class="attente">Connexion…</p>
+        break;
+    case EtatSession.Deconnecte:
+        <main class="connexion">
+            <img src="icone.svg" alt="" width="56" height="56" />
+            <h1>Suivi des prix</h1>
+            <p>Connectez-vous avec votre compte Google pour voir et enregistrer les prix.</p>
+            @if (Session.Message is not null)
+            {
+                <p class="alerte" role="alert">@Session.Message</p>
+            }
+            <BoutonGoogle />
+        </main>
+        break;
+    default:
+        <header class="entete">
+            <a class="marque" href=""><img src="icone.svg" alt="" width="24" height="24" />Suivi des prix</a>
+            <nav>
+                <NavLink href="" Match="NavLinkMatch.All">Produits</NavLink>
+                @if (Session.PeutEditer)
+                {
+                    <NavLink href="saisie">Enregistrer</NavLink>
+                }
+                @if (Session.EstAdmin)
+                {
+                    <NavLink href="admin">Administration</NavLink>
+                }
+            </nav>
+            <button class="lien" title="@Session.Moi?.Email" @onclick="Session.DeconnecterAsync">Se déconnecter</button>
+        </header>
+        @if (Session.Etat == EtatSession.Expiree)
+        {
+            <div class="expiree" role="alert">
+                <p>Votre session a expiré. Reconnectez-vous pour continuer, votre saisie est conservée.</p>
+                <BoutonGoogle />
+            </div>
+        }
+        <main>@Body</main>
+        break;
+}
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Change += Rafraichir;
+        await Session.DemarrerAsync();
+    }
+
+    private void Rafraichir() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Session.Change -= Rafraichir;
+}

@@ -1,0 +1,119 @@
+@page "/produits/{Id}"
+@inject Api Api
+@inject Session Session
+
+<PageTitle>@(_detail?.Produit.Nom ?? "Produit") · Suivi des prix</PageTitle>
+<p><a href="">Tous les produits</a></p>
+
+@if (_erreur is not null)
+{
+    <p class="alerte" role="alert">@_erreur <button class="lien" @onclick="Charger">Réessayer</button></p>
+}
+@if (_detail is { } d)
+{
+    <div class="titre">
+        <div>
+            <h1>@d.Produit.Nom</h1>
+            <p class="discret">@d.Produit.Marque <Etoiles Note="d.Produit.Note" /></p>
+        </div>
+        @if (Session.PeutEditer)
+        {
+            <a class="bouton" href="saisie?produit=@d.Produit.Id">Ajouter un prix</a>
+        }
+    </div>
+
+    @if (d.Prix.Count == 0)
+    {
+        <p class="vide">Aucun prix n'a encore été enregistré pour ce produit.</p>
+    }
+    else
+    {
+        var actuels = Outils.PrixActuels(d.Prix);
+        var mini = d.Prix.MinBy(p => p.Montant)!;
+        <section class="meilleur">
+            <span class="etiquette grande">@actuels[0].Montant.ToString("C2")</span>
+            <div>
+                <p><strong>Le moins cher : @actuels[0].Etablissement</strong></p>
+                <p class="discret">Relevé le @actuels[0].Date.ToString("d MMMM yyyy")</p>
+                @if (mini.Montant < actuels[0].Montant)
+                {
+                    <p class="discret">Prix le plus bas déjà vu : @mini.Montant.ToString("C2") chez @mini.Etablissement, le @mini.Date.ToString("d MMMM yyyy")</p>
+                }
+            </div>
+        </section>
+
+        <section>
+            <h2>Prix actuel par établissement</h2>
+            <table>
+                <thead><tr><th>Établissement</th><th class="nombre">Prix</th><th class="nombre">Écart</th><th>Relevé le</th></tr></thead>
+                <tbody>
+                    @foreach (var p in actuels)
+                    {
+                        <tr @key="p.Id">
+                            <td>@p.Etablissement</td>
+                            <td class="nombre">@p.Montant.ToString("C2")</td>
+                            <td class="nombre discret">@(p.Montant == actuels[0].Montant ? "" : "+" + (p.Montant - actuels[0].Montant).ToString("C2"))</td>
+                            <td class="date">@p.Date.ToString("dd/MM/yyyy")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+
+        <section>
+            <h2>Évolution du prix</h2>
+            <Graphique Prix="d.Prix" />
+        </section>
+
+        <section>
+            <h2>Historique</h2>
+            <table>
+                <thead><tr><th>Date</th><th>Établissement</th><th class="nombre">Prix</th>@if (Session.PeutEditer) { <th><span class="cache">Actions</span></th> }</tr></thead>
+                <tbody>
+                    @foreach (var p in d.Prix.AsEnumerable().Reverse())
+                    {
+                        <tr @key="p.Id">
+                            <td class="date">@p.Date.ToString("dd/MM/yyyy")</td>
+                            <td>@p.Etablissement</td>
+                            <td class="nombre">@p.Montant.ToString("C2")</td>
+                            @if (Session.PeutEditer)
+                            {
+                                <td class="actions">
+                                    @if (Session.EstAdmin || p.SaisiPar == Session.Moi?.Email)
+                                    {
+                                        <BoutonSupprimer Nom="@($"le prix du {p.Date:dd/MM/yyyy} chez {p.Etablissement}")" Question="Supprimer ce prix ?" Confirme="() => Supprimer(p)" />
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+    }
+}
+else if (_erreur is null)
+{
+    <p class="attente">Chargement du produit…</p>
+}
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+    private ProduitDetail? _detail;
+    private string? _erreur;
+
+    protected override Task OnParametersSetAsync() => Charger();
+
+    private async Task Charger()
+    {
+        _erreur = null;
+        try { _detail = await Api.Produit(Id); }
+        catch (ApiException e) { _erreur = e.Message; }
+    }
+
+    private async Task Supprimer(Prix p)
+    {
+        try { await Api.SupprimerPrix(p.Id); await Charger(); }
+        catch (ApiException e) { _erreur = e.Message; }
+    }
+}

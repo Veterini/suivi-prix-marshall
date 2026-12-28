@@ -1,0 +1,88 @@
+@page "/"
+@inject Api Api
+@inject Session Session
+
+<PageTitle>Produits · Suivi des prix</PageTitle>
+<h1>Produits</h1>
+
+<div class="recherche">
+    <label for="q" class="cache">Rechercher</label>
+    <input id="q" type="search" placeholder="Rechercher un produit ou un établissement" @bind="_recherche" @bind:event="oninput" />
+</div>
+
+@if (_erreur is not null)
+{
+    <p class="alerte" role="alert">@_erreur <button class="lien" @onclick="Charger">Réessayer</button></p>
+}
+else if (_produits is null || _etablissements is null)
+{
+    <p class="attente">Chargement des produits…</p>
+}
+else
+{
+    var produits = _produits.Where(p => Outils.Correspond(_recherche, p.Produit.Nom, p.Produit.Marque)).ToList();
+    var lieux = string.IsNullOrWhiteSpace(_recherche) ? [] : _etablissements.Where(e => Outils.Correspond(_recherche, e.Nom, e.Adresse)).ToList();
+
+    @if (produits.Count == 0 && lieux.Count == 0)
+    {
+        <p class="vide">
+            @(_produits.Count == 0 ? "Aucun produit pour l'instant." : $"Aucun résultat pour « {_recherche} ».")
+            @if (Session.PeutEditer)
+            {
+                <a href="saisie">Enregistrer un produit</a>
+            }
+        </p>
+    }
+    <ul class="produits">
+        @foreach (var p in produits)
+        {
+            <li @key="p.Produit.Id">
+                <a href="produits/@p.Produit.Id">
+                    <span class="infos">
+                        <strong>@p.Produit.Nom</strong>
+                        <span class="discret">@p.Produit.Marque</span>
+                        <Etoiles Note="p.Produit.Note" />
+                    </span>
+                    @if (p.MeilleurPrix is { } prix)
+                    {
+                        <span class="offre"><span class="etiquette">@prix.ToString("C2")</span><span class="discret">@p.MeilleurEtablissement</span></span>
+                    }
+                    else
+                    {
+                        <span class="discret">Aucun prix</span>
+                    }
+                </a>
+            </li>
+        }
+    </ul>
+    @if (lieux.Count > 0)
+    {
+        <h2>Établissements</h2>
+        <ul class="lieux">
+            @foreach (var e in lieux)
+            {
+                <li @key="e.Id"><strong>@e.Nom</strong> <span class="discret">@e.Adresse</span></li>
+            }
+        </ul>
+    }
+}
+
+@code {
+    private List<ProduitResume>? _produits;
+    private List<Etablissement>? _etablissements;
+    private string? _recherche, _erreur;
+
+    protected override Task OnInitializedAsync() => Charger();
+
+    private async Task Charger()
+    {
+        _erreur = null;
+        try
+        {
+            var (p, e) = (Api.Produits(), Api.Etablissements());
+            await Task.WhenAll(p, e);
+            (_produits, _etablissements) = (p.Result, e.Result);
+        }
+        catch (ApiException ex) { _erreur = ex.Message; }
+    }
+}

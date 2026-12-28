@@ -1,0 +1,27 @@
+@* Demande une confirmation sur place avant de supprimer. *@
+@if (_confirme)
+{
+    <span class="confirmation">
+        <span>@Question</span>
+        <button type="button" class="danger" disabled="@_occupe" @onclick="Supprimer">Supprimer</button>
+        <button type="button" class="lien" @onclick="() => _confirme = false">Annuler</button>
+    </span>
+}
+else
+{
+    <button type="button" class="lien" aria-label="Supprimer @Nom" @onclick="() => _confirme = true">Supprimer</button>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Question { get; set; } = "";
+    [Parameter] public string Nom { get; set; } = "";
+    [Parameter] public EventCallback Confirme { get; set; }
+    private bool _confirme, _occupe;
+
+    private async Task Supprimer()
+    {
+        _occupe = true;
+        await Confirme.InvokeAsync();
+        _occupe = _confirme = false;
+    }
+}

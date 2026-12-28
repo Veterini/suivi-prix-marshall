@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SuiviPrix.Api/SuiviPrix.Api.csproj" />
+    <Project Path="src/SuiviPrix.Shared/SuiviPrix.Shared.csproj" />
+    <Project Path="src/SuiviPrix.Web/SuiviPrix.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SuiviPrix.Api.Tests/SuiviPrix.Api.Tests.csproj" />
+  </Folder>
+</Solution>

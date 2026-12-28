@@ -1,0 +1,167 @@
+@page "/saisie"
+@inject Api Api
+@inject Session Session
+
+<PageTitle>Enregistrer · Suivi des prix</PageTitle>
+<h1>Enregistrer un prix</h1>
+
+@if (!Session.PeutEditer)
+{
+    <p class="alerte" role="alert">Votre compte permet de consulter les prix, mais pas d'en enregistrer.</p>
+}
+else if (_produits is null || _etablissements is null)
+{
+    <p class="attente">@(_erreur ?? "Chargement…")</p>
+}
+else
+{
+    <form @onsubmit="Enregistrer">
+        <fieldset>
+            <legend>Produit</legend>
+            <label for="produit">Produit</label>
+            <select id="produit" required @bind="_produitId">
+                <option value="" disabled>Choisir un produit</option>
+                <option value="@Nouveau">+ Nouveau produit</option>
+                @foreach (var p in _produits)
+                {
+                    <option value="@p.Id">@p.Nom@(p.Marque == "" ? "" : $" ({p.Marque})")</option>
+                }
+            </select>
+            @if (_produitId == Nouveau)
+            {
+                <label for="nom">Nom</label>
+                <input id="nom" required maxlength="100" @bind="_nom" />
+                <div class="cote">
+                    <div>
+                        <label for="marque">Marque</label>
+                        <input id="marque" maxlength="100" @bind="_marque" />
+                    </div>
+                    <div>
+                        <label for="note">Note</label>
+                        <ChoixNote Id="note" @bind-Valeur="_note" />
+                    </div>
+                </div>
+            }
+        </fieldset>
+
+        @if (_produitId == Nouveau)
+        {
+            <label class="case"><input type="checkbox" @bind="_avecPrix" /> Ajouter un prix maintenant</label>
+        }
+
+        @if (_produitId != Nouveau || _avecPrix)
+        {
+            <fieldset>
+                <legend>Prix</legend>
+                <label for="etablissement">Établissement</label>
+                <select id="etablissement" required @bind="_etablissementId">
+                    <option value="" disabled>Choisir un établissement</option>
+                    <option value="@Nouveau">+ Nouvel établissement</option>
+                    @foreach (var e in _etablissements)
+                    {
+                        <option value="@e.Id">@e.Nom@(e.Adresse == "" ? "" : $" ({e.Adresse})")</option>
+                    }
+                </select>
+                @if (_etablissementId == Nouveau)
+                {
+                    <label for="lieu">Nom de l'établissement</label>
+                    <input id="lieu" required maxlength="100" @bind="_lieu" />
+                    <label for="adresse">Adresse</label>
+                    <input id="adresse" maxlength="250" @bind="_adresse" />
+                }
+                <div class="cote">
+                    <div>
+                        <label for="montant">Prix en euros</label>
+                        <input id="montant" required inputmode="decimal" autocomplete="off" placeholder="0,00" @bind="_montant" />
+                    </div>
+                    <div>
+                        <label for="date">Date</label>
+                        <input id="date" type="date" required max="@Aujourdhui.ToString("yyyy-MM-dd")" @bind="_date" />
+                    </div>
+                </div>
+            </fieldset>
+        }
+
+        @if (_erreur is not null)
+        {
+            <p class="alerte" role="alert">@_erreur</p>
+        }
+        @if (_succes is not null)
+        {
+            <p class="succes" role="status">@_succes <a href="produits/@_produitId">Voir le produit</a></p>
+        }
+        <button class="bouton" disabled="@_occupe">@(_occupe ? "Enregistrement…" : "Enregistrer")</button>
+    </form>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "produit")] public string? ProduitInitial { get; set; }
+
+    private const string Nouveau = "nouveau";
+    private List<Produit>? _produits;
+    private List<Etablissement>? _etablissements;
+    private string _produitId = "", _etablissementId = "";
+    private string? _nom, _marque, _lieu, _adresse, _montant, _erreur, _succes;
+    private int? _note;
+    private bool _avecPrix = true, _occupe;
+    private DateOnly _date = Aujourdhui;
+    private static DateOnly Aujourdhui => DateOnly.FromDateTime(DateTime.Now);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.PeutEditer) return;
+        try
+        {
+            var (p, e) = (Api.Produits(), Api.Etablissements());
+            await Task.WhenAll(p, e);
+            _produits = p.Result.Select(x => x.Produit).ToList();
+            _etablissements = e.Result;
+            if (_produits.Any(x => x.Id == ProduitInitial)) _produitId = ProduitInitial!;
+            else if (_produits.Count == 0) _produitId = Nouveau;
+            if (_etablissements.Count == 0) _etablissementId = Nouveau;
+        }
+        catch (ApiException ex) { _erreur = ex.Message; }
+    }
+
+    private async Task Enregistrer()
+    {
+        _erreur = _succes = null;
+        var avecPrix = _produitId != Nouveau || _avecPrix;
+        decimal montant = 0;
+        if (avecPrix && !(decimal.TryParse((_montant ?? "").Replace("€", "").Replace(" ", "").Replace('.', ','), NumberStyles.AllowDecimalPoint,
+                CultureInfo.GetCultureInfo("fr-FR"), out montant) && montant > 0))
+        {
+            _erreur = "Le prix doit être un nombre supérieur à 0, par exemple 2,49.";
+            return;
+        }
+
+        _occupe = true;
+        try
+        {
+            // Dès qu'un élément est créé, il devient la sélection : un nouvel essai après une erreur ne le crée pas en double.
+            if (_produitId == Nouveau)
+            {
+                var p = await Api.AjouterProduit(new(_nom ?? "", _marque ?? "", _note));
+                _produits = [.. _produits!, p];
+                _produitId = p.Id;
+                (_nom, _marque, _note) = (null, null, null);
+                _succes = avecPrix ? null : $"{p.Nom} est enregistré.";
+            }
+            if (avecPrix)
+            {
+                if (_etablissementId == Nouveau)
+                {
+                    var e = await Api.AjouterEtablissement(new(_lieu ?? "", _adresse ?? ""));
+                    _etablissements = [.. _etablissements!, e];
+                    _etablissementId = e.Id;
+                    (_lieu, _adresse) = (null, null);
+                }
+                var prix = await Api.AjouterPrix(new(_produitId, _etablissementId, montant, _date));
+                _montant = null;
+                _succes = $"{_produits!.First(p => p.Id == _produitId).Nom} à {prix.Montant:C2} chez {prix.Etablissement} : c'est enregistré.";
+            }
+        }
+        catch (ApiException ex) { _erreur = ex.Message; }
+        _occupe = false;
+    }
+}

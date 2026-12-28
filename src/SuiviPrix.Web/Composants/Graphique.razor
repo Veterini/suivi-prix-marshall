@@ -1,0 +1,151 @@
+@implements IDisposable
+@inject IJSRuntime JS
+
+@* Évolution du prix : une ligne par établissement, avec repère et infobulle au survol ou au clavier. *@
+<div class="graphique" @ref="_cadre">
+    @if (_series.Count > 1)
+    {
+        <ul class="legende">
+            @foreach (var s in _series)
+            {
+                <li><span class="trait" style="background:var(--serie-@s.Couleur)"></span>@s.Nom</li>
+            }
+        </ul>
+    }
+    @if (_largeur > 0 && _dates.Count > 0)
+    {
+        <svg width="@_largeur" height="@Hauteur" role="group" aria-label="Évolution du prix par établissement" @onpointerleave="() => _actif = null">
+            @foreach (var g in _graduations)
+            {
+                <line class="grille" x1="@N(Gauche)" x2="@N(_largeur - Droite)" y1="@N(Y(g))" y2="@N(Y(g))" />
+                <g><text class="axe" x="@N(Gauche - 8)" y="@N(Y(g) + 4)" text-anchor="end">@g.ToString(_formatAxe)</text></g>
+            }
+            @foreach (var d in _reperes)
+            {
+                <g><text class="axe" x="@N(X(d))" y="@N(Hauteur - 6)" text-anchor="@Ancre(d)">@d.ToString("d MMM yy")</text></g>
+            }
+            @if (_actif is { } a)
+            {
+                <line class="repere" x1="@N(X(a))" x2="@N(X(a))" y1="@N(Haut)" y2="@N(Hauteur - Bas)" />
+            }
+            @foreach (var s in _series)
+            {
+                <polyline points="@string.Join(' ', s.Points.Select(p => $"{N(X(p.Date))},{N(Y(p.Montant))}"))" style="stroke:var(--serie-@s.Couleur)" />
+                @foreach (var p in s.Points)
+                {
+                    <circle cx="@N(X(p.Date))" cy="@N(Y(p.Montant))" r="@(p.Date == _actif ? 6 : 4)" style="fill:var(--serie-@s.Couleur)" />
+                }
+            }
+            @for (var i = 0; i < _dates.Count; i++)
+            {
+                var d = _dates[i];
+                var debut = i == 0 ? Gauche - 10 : (X(_dates[i - 1]) + X(d)) / 2;
+                var fin = i == _dates.Count - 1 ? _largeur - Droite + 10 : (X(d) + X(_dates[i + 1])) / 2;
+                <rect class="cible" x="@N(debut)" y="0" width="@N(Math.Max(fin - debut, 0))" height="@(Hauteur - Bas)" tabindex="0" role="img"
+                      aria-label="@Description(d)" @onpointerenter="() => _actif = d" @onpointerdown="() => _actif = d" @onfocus="() => _actif = d" @onblur="() => _actif = null" />
+            }
+        </svg>
+        @if (_actif is { } jour)
+        {
+            <div class="infobulle" style="@Position(jour)">
+                <div class="date">@jour.ToString("d MMMM yyyy")</div>
+                @foreach (var (s, m) in Valeurs(jour))
+                {
+                    <div><span class="trait" style="background:var(--serie-@s.Couleur)"></span><strong>@m.ToString("C2")</strong> @s.Nom</div>
+                }
+            </div>
+        }
+    }
+    @if (_masques > 0)
+    {
+        <p class="aide">Le graphique montre les @MaxSeries premiers établissements. Les autres figurent dans l'historique.</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public List<Prix> Prix { get; set; } = [];
+
+    private const int MaxSeries = 8;
+    private const double Hauteur = 280, Haut = 14, Bas = 30, Droite = 24;
+    private double Gauche = 56;
+
+    private record Serie(string Nom, int Couleur, List<Prix> Points);
+    private List<Serie> _series = [];
+    private List<DateOnly> _dates = [], _reperes = [];
+    private List<decimal> _graduations = [];
+    private string _formatAxe = "C0";
+    private double _largeur;
+    private int _masques;
+    private DateOnly? _actif;
+    private ElementReference _cadre;
+    private DotNetObjectReference<Graphique>? _ref;
+
+    protected override void OnParametersSet()
+    {
+        var groupes = Prix.OrderBy(p => p.Date).GroupBy(p => p.EtablissementId).ToList();
+        _masques = Math.Max(groupes.Count - MaxSeries, 0);
+        // Un seul point par jour et par établissement : la dernière saisie l'emporte.
+        _series = groupes.Take(MaxSeries).Select((g, i) => new Serie(g.First().Etablissement, i + 1,
+            g.GroupBy(p => p.Date).Select(j => j.Last()).ToList())).ToList();
+        _dates = _series.SelectMany(s => s.Points).Select(p => p.Date).Distinct().Order().ToList();
+        _actif = null;
+        CalculerAxes();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool premier)
+    {
+        if (!premier) return;
+        _ref = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("suivi.suivreLargeur", _cadre, _ref);
+    }
+
+    [JSInvokable]
+    public void Redimensionner(int largeur)
+    {
+        _largeur = largeur;
+        CalculerAxes();
+        StateHasChanged();
+    }
+
+    private void CalculerAxes()
+    {
+        if (_dates.Count == 0) return;
+        var montants = _series.SelectMany(s => s.Points).Select(p => p.Montant).ToList();
+        decimal min = montants.Min(), max = montants.Max();
+        if (min == max) { min *= 0.9m; max *= 1.1m; }
+        var brut = (double)(max - min) / 4;
+        var puissance = Math.Pow(10, Math.Floor(Math.Log10(brut)));
+        var pas = (decimal)Math.Max(new[] { 1, 2, 5, 10 }.First(m => m * puissance >= brut * 0.999) * puissance, 0.01);
+        var bas = Math.Floor(min / pas) * pas;
+        _graduations = [bas];
+        while (_graduations[^1] < max) _graduations.Add(_graduations[^1] + pas);
+        _formatAxe = pas < 1 ? "C2" : "C0";
+        Gauche = 16 + _graduations.Max(g => g.ToString(_formatAxe).Length) * 7.2;
+
+        var nombre = Math.Clamp((int)((_largeur - Gauche - Droite) / 110) + 1, 1, 6);
+        var duree = _dates[^1].DayNumber - _dates[0].DayNumber;
+        _reperes = duree == 0 ? [_dates[0]]
+            : nombre < 2 ? [_dates[^1]]
+            : Enumerable.Range(0, nombre).Select(i => _dates[0].AddDays((int)Math.Round((double)duree * i / (nombre - 1)))).Distinct().ToList();
+    }
+
+    private double X(DateOnly d)
+    {
+        double duree = _dates[^1].DayNumber - _dates[0].DayNumber, zone = _largeur - Gauche - Droite;
+        return Gauche + (duree == 0 ? zone / 2 : zone * (d.DayNumber - _dates[0].DayNumber) / duree);
+    }
+
+    private double Y(decimal m) =>
+        Hauteur - Bas - (Hauteur - Bas - Haut) * (double)((m - _graduations[0]) / (_graduations[^1] - _graduations[0]));
+
+    private IEnumerable<(Serie, decimal)> Valeurs(DateOnly d) =>
+        _series.SelectMany(s => s.Points.Where(p => p.Date == d).Select(p => (s, p.Montant))).OrderByDescending(x => x.Montant);
+
+    private string Description(DateOnly d) =>
+        $"{d:d MMMM yyyy} : " + string.Join(", ", Valeurs(d).Select(v => $"{v.Item1.Nom} {v.Item2:C2}"));
+
+    private string Ancre(DateOnly d) => _reperes.Count == 1 ? "middle" : d == _reperes[0] ? "start" : d == _reperes[^1] ? "end" : "middle";
+    private string Position(DateOnly d) => X(d) < _largeur / 2 ? $"left:{N(X(d) + 12)}px" : $"right:{N(_largeur - X(d) + 12)}px";
+    private static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    public void Dispose() => _ref?.Dispose();
+}

@@ -1,0 +1,186 @@
+@page "/admin"
+@inject Api Api
+@inject Session Session
+
+<PageTitle>Administration · Suivi des prix</PageTitle>
+<h1>Administration</h1>
+
+@if (!Session.EstAdmin)
+{
+    <p class="alerte" role="alert">Cette page est réservée à l'administrateur.</p>
+}
+else
+{
+    <div class="onglets" role="group" aria-label="Rubriques">
+        @foreach (var (cle, nom) in new[] { ("produits", "Produits"), ("etablissements", "Établissements"), ("acces", "Accès") })
+        {
+            <button type="button" aria-pressed="@(_onglet == cle ? "true" : "false")" @onclick="() => Ouvrir(cle)">@nom</button>
+        }
+    </div>
+    @if (_erreur is not null)
+    {
+        <p class="alerte" role="alert">@_erreur</p>
+    }
+
+    @if (_produits is null || _etablissements is null || _acces is null)
+    {
+        if (_erreur is null) { <p class="attente">Chargement…</p> }
+    }
+    else if (_onglet == "acces")
+    {
+        <p class="discret">Un lecteur consulte les prix. Un éditeur peut aussi en enregistrer. Un administrateur gère tout.</p>
+        <form class="ligne" @onsubmit="AjouterAcces">
+            <div><label for="email">Adresse Google</label><input id="email" type="email" required @bind="_email" /></div>
+            <div><label for="role">Droit</label>
+                <select id="role" @bind="_role">
+                    @foreach (var r in Enum.GetValues<Role>()) { <option value="@r">@Libelle(r)</option> }
+                </select></div>
+            <button class="bouton">Donner l'accès</button>
+        </form>
+        <table class="gestion">
+            <thead><tr><th>Adresse</th><th>Droit</th><th><span class="cache">Actions</span></th></tr></thead>
+            <tbody>
+                @foreach (var a in _acces)
+                {
+                    <tr @key="a">
+                        <td class="email">@a.Email</td>
+                        <td>
+                            @if (a.Protege) { <text>Administrateur</text> }
+                            else
+                            {
+                                <select aria-label="Droit de @a.Email" value="@a.Role" @onchange="e => ChangerRole(a, e)">
+                                    @foreach (var r in Enum.GetValues<Role>()) { <option value="@r">@Libelle(r)</option> }
+                                </select>
+                            }
+                        </td>
+                        <td class="actions">
+                            @if (a.Protege) { <span class="discret">Permanent</span> }
+                            else { <BoutonSupprimer Nom="@($"l'accès de {a.Email}")" Question="Retirer cet accès ?" Confirme="() => Agir(() => Api.SupprimerAcces(a.Email))" /> }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    else
+    {
+        <div class="recherche">
+            <label for="filtre" class="cache">Rechercher</label>
+            <input id="filtre" type="search" placeholder="Rechercher" @bind="_filtre" @bind:event="oninput" />
+        </div>
+        @if (_onglet == "produits")
+        {
+            <table class="gestion">
+                <thead><tr><th>Nom</th><th>Marque</th><th>Note</th><th><span class="cache">Actions</span></th></tr></thead>
+                <tbody>
+                    @foreach (var p in _produits.Select(x => x.Produit).Where(p => Outils.Correspond(_filtre, p.Nom, p.Marque)))
+                    {
+                        <tr @key="p">
+                            @if (_edition == p.Id)
+                            {
+                                <td><input aria-label="Nom" maxlength="100" @bind="_a" /></td>
+                                <td><input aria-label="Marque" maxlength="100" @bind="_b" /></td>
+                                <td><ChoixNote @bind-Valeur="_note" /></td>
+                                <td class="actions">
+                                    <button type="button" class="bouton petit" @onclick="() => Agir(() => Api.ModifierProduit(p.Id, new(_a, _b, _note)))">Enregistrer</button>
+                                    <button type="button" class="lien" @onclick="() => _edition = null">Annuler</button>
+                                </td>
+                            }
+                            else
+                            {
+                                <td><a href="produits/@p.Id">@p.Nom</a></td>
+                                <td>@p.Marque</td>
+                                <td><Etoiles Note="p.Note" /></td>
+                                <td class="actions">
+                                    <button type="button" class="lien" aria-label="Modifier @p.Nom" @onclick="() => (_edition, _a, _b, _note) = (p.Id, p.Nom, p.Marque, p.Note)">Modifier</button>
+                                    <BoutonSupprimer Nom="@p.Nom" Question="Supprimer aussi tous ses prix ?" Confirme="() => Agir(() => Api.SupprimerProduit(p.Id))" />
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+        else
+        {
+            <table class="gestion">
+                <thead><tr><th>Nom</th><th>Adresse</th><th><span class="cache">Actions</span></th></tr></thead>
+                <tbody>
+                    @foreach (var x in _etablissements.Where(x => Outils.Correspond(_filtre, x.Nom, x.Adresse)))
+                    {
+                        <tr @key="x">
+                            @if (_edition == x.Id)
+                            {
+                                <td><input aria-label="Nom" maxlength="100" @bind="_a" /></td>
+                                <td><input aria-label="Adresse" maxlength="250" @bind="_b" /></td>
+                                <td class="actions">
+                                    <button type="button" class="bouton petit" @onclick="() => Agir(() => Api.ModifierEtablissement(x.Id, new(_a, _b)))">Enregistrer</button>
+                                    <button type="button" class="lien" @onclick="() => _edition = null">Annuler</button>
+                                </td>
+                            }
+                            else
+                            {
+                                <td>@x.Nom</td>
+                                <td>@x.Adresse</td>
+                                <td class="actions">
+                                    <button type="button" class="lien" aria-label="Modifier @x.Nom" @onclick="() => (_edition, _a, _b) = (x.Id, x.Nom, x.Adresse)">Modifier</button>
+                                    <BoutonSupprimer Nom="@x.Nom" Question="Supprimer aussi tous ses prix ?" Confirme="() => Agir(() => Api.SupprimerEtablissement(x.Id))" />
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <form class="ligne" @onsubmit="AjouterEtablissement">
+                <div><label for="nvnom">Nouvel établissement</label><input id="nvnom" required maxlength="100" @bind="_nvNom" /></div>
+                <div><label for="nvadresse">Adresse</label><input id="nvadresse" maxlength="250" @bind="_nvAdresse" /></div>
+                <button class="bouton">Ajouter</button>
+            </form>
+        }
+    }
+}
+
+@code {
+    private string _onglet = "produits", _a = "", _b = "", _filtre = "";
+    private string? _edition, _erreur, _email, _nvNom, _nvAdresse;
+    private int? _note;
+    private Role _role = Role.Editeur;
+    private List<ProduitResume>? _produits;
+    private List<Etablissement>? _etablissements;
+    private List<Acces>? _acces;
+
+    private static string Libelle(Role r) => r switch { Role.Admin => "Administrateur", Role.Editeur => "Éditeur", _ => "Lecteur" };
+
+    protected override Task OnInitializedAsync() => Session.EstAdmin ? Agir(() => Task.CompletedTask) : Task.CompletedTask;
+
+    private void Ouvrir(string onglet) => (_onglet, _edition, _filtre, _erreur) = (onglet, null, "", null);
+
+    /// <summary>Exécute l'action, puis recharge les listes.</summary>
+    private async Task<bool> Agir(Func<Task> action)
+    {
+        _erreur = null;
+        try
+        {
+            await action();
+            _edition = null;
+            var (p, e, a) = (Api.Produits(), Api.Etablissements(), Api.Acces());
+            await Task.WhenAll(p, e, a);
+            (_produits, _etablissements, _acces) = (p.Result, e.Result, a.Result);
+            return true;
+        }
+        catch (ApiException ex) { _erreur = ex.Message; return false; }
+    }
+
+    private async Task AjouterAcces()
+    {
+        if (await Agir(() => Api.DefinirAcces(new(_email ?? "", _role)))) _email = null;
+    }
+
+    private Task ChangerRole(Acces a, ChangeEventArgs e) =>
+        Agir(() => Api.DefinirAcces(new(a.Email, Enum.Parse<Role>(e.Value!.ToString()!))));
+
+    private async Task AjouterEtablissement()
+    {
+        if (await Agir(() => Api.AjouterEtablissement(new(_nvNom ?? "", _nvAdresse ?? "")))) (_nvNom, _nvAdresse) = (null, null);
+    }
+}
